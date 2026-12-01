@@ -13,11 +13,19 @@ include __DIR__ . '/../includes/header.php';      // menyn, saldot och js/app.js
 
         <!-- KONTROLLER -->
         <div class="bj-controls">
-            <label for="bet">Insats</label>
+            <label for="bet">Insats per hand</label>
             <div class="bj-bet">                                          <!-- insats + snabbknappar på en rad -->
                 <input type="number" id="bet" min="1" value="100">
                 <button class="bj-small" id="btn-half">½</button>         <!-- halvera insatsen -->
-                <button class="bj-small" id="btn-x2">2×</button>      <!-- dubbla insatsen -->
+                <button class="bj-small" id="btn-x2">2×</button>          <!-- dubbla insatsen -->
+            </div>
+
+            <label>Antal händer</label>
+            <div class="bj-bet">                                          <!-- − 1 + och totalen -->
+                <button class="bj-small" id="btn-less">−</button>         <!-- en hand färre -->
+                <span class="bj-count" id="spots">1</span>                <!-- antal händer -->
+                <button class="bj-small" id="btn-more">+</button>         <!-- en hand till -->
+                <span class="bj-hint" id="total-bet">Totalt 100</span>    <!-- insats × händer -->
             </div>
 
             <div class="bj-actions">                                      <!-- 2 × 2 knappar för dragen -->
@@ -27,9 +35,9 @@ include __DIR__ . '/../includes/header.php';      // menyn, saldot och js/app.js
                 <button class="bj-action" id="btn-split" disabled>Split</button>
             </div>
 
-            <button class="button bj-play" id="btn-deal">Spela</button>   <!-- stor knapp = ny hand -->
+            <button class="button bj-play" id="btn-deal">Spela</button>   <!-- stor knapp = ny runda -->
 
-            <p id="message" class="message">Välj insats och tryck på Spela.</p>
+            <p id="message" class="message">Välj insats och antal händer och tryck på Spela.</p>
 
             <!-- Hur ofta får man blackjack? Teorin säger 4,83 % (se informationen nedanför) -->
             <p class="stats" id="stats">Händer: 0 | Blackjack: 0</p>
@@ -50,7 +58,7 @@ include __DIR__ . '/../includes/header.php';      // menyn, saldot och js/app.js
                 <div class="bj-result" id="result"></div>                 <!-- +150 / −100 visas här -->
             </div>
 
-            <!-- dina händer: en, eller två efter split (byggs av JavaScript) -->
+            <!-- dina platser: 1-4 händer, varje plats får 2 händer efter split. Byggs av JS. -->
             <div class="bj-hands" id="player-hands"></div>
         </div>
     </section>
@@ -70,10 +78,11 @@ include __DIR__ . '/../includes/header.php';      // menyn, saldot och js/app.js
             <h3>Reglerna</h3>
             <ul>
                 <li>Du och dealern får två kort var. Ett av dealerns kort ligger dolt.</li>
+                <li>Du kan spela 1–4 händer samtidigt mot samma dealer, med samma insats på varje. Varje hand avgörs för sig.</li>
                 <li>Kom så nära 21 som möjligt utan att gå över. Över 21 = <b>tjock</b> och du förlorar direkt.</li>
                 <li><b>Hit</b> = ta ett kort till. <b>Stand</b> = stanna.</li>
                 <li>Dealern har inga val: drar under 17 och stannar på 17 eller mer.</li>
-                <li>Ny blandad lek (52 kort) varje hand.</li>
+                <li>Ny blandad lek (52 kort) varje runda.</li>
             </ul>
         </article>
 
@@ -166,6 +175,7 @@ include __DIR__ . '/../includes/header.php';      // menyn, saldot och js/app.js
 // ---- Inställningar ----
 const CARD_DELAY = 350;     // ms mellan varje kort som delas ut
 const ANIM_TIME = 450;      // ms som ett korts animation tar (samma som 0.45s i style.css)
+const MAX_SPOTS = 4;        // max antal händer (samma som i api/blackjack.php)
 
 const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];   // valör = kort % 13
 const SUITS = ['♠', '♥', '♦', '♣'];                                                  // färg  = kort / 13
@@ -173,11 +183,15 @@ const SUITS = ['♠', '♥', '♦', '♣'];                                     
 // ---- Element på sidan ----
 const dealerCards = document.getElementById('dealer-cards');    // raden med dealerns kort
 const dealerTotal = document.getElementById('dealer-total');    // dealerns summa
-const handsEl = document.getElementById('player-hands');        // plats för dina händer (1 eller 2)
+const spotsEl = document.getElementById('player-hands');        // dina platser på bordet
 const result = document.getElementById('result');               // +150 / −100 mitt på bordet
 const message = document.getElementById('message');             // meddelandet under knapparna
 const stats = document.getElementById('stats');                 // raden "Händer: ... | Blackjack: ..."
-const betInput = document.getElementById('bet');                // rutan där man skriver insatsen
+const betInput = document.getElementById('bet');                // insats per hand
+const spotsText = document.getElementById('spots');             // siffran för antal händer
+const totalBet = document.getElementById('total-bet');          // "Totalt 300"
+const btnLess = document.getElementById('btn-less');            // −
+const btnMore = document.getElementById('btn-more');            // +
 const btnDeal = document.getElementById('btn-deal');            // knappen Spela
 const btnHit = document.getElementById('btn-hit');              // knappen Hit
 const btnStand = document.getElementById('btn-stand');          // knappen Stand
@@ -187,43 +201,59 @@ const btnSplit = document.getElementById('btn-split');          // knappen Split
 const live = new LiveStats(document.getElementById('live-stats'), { key: 'blackjack' });   // panelen till höger
 
 // ---- Variabler som ändras under spelet ----
-let inHand = false;         // true medan en hand pågår
+let spots = 1;              // antal händer spelaren har valt
+let inHand = false;         // true medan en runda pågår
 let canDouble = false;      // servern säger om Double är tillåtet just nu
 let canSplit = false;       // servern säger om Split är tillåtet just nu
 let step = 0;               // räknar korten i en uppdatering, så de kan komma ett i taget
-let hands = 0;              // antal spelade omgångar
-let blackjacks = 0;         // antal gånger spelaren fick blackjack
+let hands = 0;              // antal utdelade händer
+let blackjacks = 0;         // antal blackjacks
 
 // ---- Knapparna ----
-btnDeal.onclick = () => play({ action: 'deal', bet: parseInt(betInput.value) });   // ny hand med insatsen
-btnHit.onclick = () => play({ action: 'hit' });                                    // ett kort till
-btnStand.onclick = () => play({ action: 'stand' });                                // stanna
-btnDouble.onclick = () => play({ action: 'double' });                              // dubbla
-btnSplit.onclick = () => play({ action: 'split' });                                // dela paret
+btnDeal.onclick = () => play({ action: 'deal', bet: parseInt(betInput.value), spots: spots });   // ny runda
+btnHit.onclick = () => play({ action: 'hit' });                       // ett kort till
+btnStand.onclick = () => play({ action: 'stand' });                   // stanna
+btnDouble.onclick = () => play({ action: 'double' });                 // dubbla
+btnSplit.onclick = () => play({ action: 'split' });                   // dela paret
 
-document.getElementById('btn-half').onclick = () => {                   // ½: halva insatsen, minst 1
+btnLess.onclick = () => setSpots(spots - 1);                          // en hand färre
+btnMore.onclick = () => setSpots(spots + 1);                          // en hand till
+betInput.oninput = () => setSpots(spots);                             // uppdatera totalen när insatsen ändras
+
+document.getElementById('btn-half').onclick = () => {                 // ½: halva insatsen, minst 1
     betInput.value = Math.max(1, Math.floor(betInput.value / 2));
+    setSpots(spots);
 };
-document.getElementById('btn-x2').onclick = () => {                     // 2×: dubbla insatsen
+document.getElementById('btn-x2').onclick = () => {                   // 2×: dubbla insatsen
     betInput.value = Math.max(1, betInput.value * 2);
+    setSpots(spots);
 };
+
+
+// ---- Hjälpfunktioner ----
+
+// Sätter antal händer (1-4) och visar totalen
+function setSpots(n) {
+    spots = Math.min(MAX_SPOTS, Math.max(1, n));                       // håll inom 1-4
+    spotsText.textContent = spots;
+    totalBet.textContent = 'Totalt ' + (parseInt(betInput.value) || 0) * spots;   // insats × händer
+    updateButtons();
+}
 
 // Slår på rätt knappar
 function updateButtons() {
-    btnDeal.disabled = inHand;                      // Spela går inte mitt i en hand
-    btnHit.disabled = !inHand;                      // Hit och Stand går alltid mitt i en hand
+    btnDeal.disabled = inHand;                      // Spela går inte mitt i en runda
+    btnHit.disabled = !inHand;                      // Hit och Stand går alltid mitt i en runda
     btnStand.disabled = !inHand;
     btnDouble.disabled = !inHand || !canDouble;     // Double bara när servern tillåter det
     btnSplit.disabled = !inHand || !canSplit;       // Split bara när servern tillåter det
+    btnLess.disabled = inHand || spots <= 1;        // antal händer ändras bara mellan rundorna
+    btnMore.disabled = inHand || spots >= MAX_SPOTS;
 }
 
 // Stänger av alla knappar (medan vi väntar på servern), så man inte kan dubbelklicka
 function lockButtons() {
-    btnDeal.disabled = true;
-    btnHit.disabled = true;
-    btnStand.disabled = true;
-    btnDouble.disabled = true;
-    btnSplit.disabled = true;
+    [btnDeal, btnHit, btnStand, btnDouble, btnSplit, btnLess, btnMore].forEach(b => b.disabled = true);
 }
 
 // Visar ett felmeddelande i rött
@@ -252,6 +282,14 @@ function fmtNet(n) {
     return '±0';
 }
 
+// Grön, röd eller grå beroende på resultat
+function colorOf(n) {
+    return n > 0 ? 'win' : n < 0 ? 'lose' : 'push';
+}
+
+
+// ---- Korten på bordet ----
+
 // Skapar ett kort. card = 0-51, eller null för baksidan (dealerns dolda kort)
 function makeCard(card, animation) {
     const div = document.createElement('div');                 // nytt element
@@ -278,7 +316,17 @@ function addCard(row, card) {
     row.appendChild(makeCard(card, 'deal'));
 }
 
-// Skapar en tom plats för en spelarhand: kort, summa och insats
+// En plats på bordet: händerna och namnet ("Hand 1")
+function makeSpotBox(name) {
+    const box = document.createElement('div');
+    box.className = 'bj-spot';
+    box.innerHTML = '<div class="bj-spot-hands"></div>' +      // 1 hand, 2 efter split
+                    '<span class="bj-spot-name"></span>';      // namnet (och resultatet efter rundan)
+    box.querySelector('.bj-spot-name').textContent = name;
+    return box;
+}
+
+// En tom hand: kort, summa och insats
 function makeHandBox() {
     const box = document.createElement('div');
     box.className = 'bj-hand';
@@ -288,47 +336,67 @@ function makeHandBox() {
     return box;
 }
 
-// Raden med kort för hand nummer i (0 eller 1)
-function cardsOf(i) {
-    return handsEl.children[i].querySelector('.bj-cards');
+// Händerna på plats s i serverns svar (1, eller 2 efter split)
+function spotHands(data, s) {
+    return data.hands.filter(h => h.spot === s);
+}
+
+// Plats s, och hand nummer k på den platsen
+function spotBox(s) {
+    return spotsEl.children[s];
+}
+function handBox(s, k) {
+    return spotBox(s).querySelector('.bj-spot-hands').children[k];
+}
+function cardsOf(s, k) {
+    return handBox(s, k).querySelector('.bj-cards');
 }
 
 // Ritar bordet utifrån serverns svar och returnerar hur länge animationerna tar
-function showTable(data, newHand) {
+function showTable(data, newRound) {
     step = 0;                                                  // börja räkna korten från noll
 
-    if (newHand) {                                             // ny hand: töm bordet
+    if (newRound) {                                            // ny runda: töm bordet, skapa platserna
         dealerCards.innerHTML = '';
-        handsEl.innerHTML = '';
+        spotsEl.innerHTML = '';
+        for (let s = 0; s < data.spots; s++) {
+            spotsEl.appendChild(makeSpotBox('Hand ' + (s + 1)));
+        }
+    }
+    spotsEl.classList.toggle('many', data.spots > 1);          // fler händer = mindre kort och namn syns
+
+    for (let s = 0; s < data.spots; s++) {
+        const wrap = spotBox(s).querySelector('.bj-spot-hands');   // platsens händer på bordet
+        const count = spotHands(data, s).length;               // hur många händer servern har där
+
+        if (!newRound && count > wrap.children.length) {       // split: flytta andra kortet till en ny hand
+            wrap.appendChild(makeHandBox());
+            const moved = cardsOf(s, 0).lastElementChild;      // andra kortet i första handen
+            moved.classList.remove('deal');                    // ingen ny animation när det flyttas
+            cardsOf(s, 1).appendChild(moved);
+        }
+        while (wrap.children.length < count) {                 // ny runda (eller sidan laddades om)
+            wrap.appendChild(makeHandBox());
+        }
     }
 
-    // Split: servern har en hand mer än vi visar. Flytta andra kortet till den nya handen.
-    if (!newHand && data.hands.length > handsEl.children.length) {
-        handsEl.appendChild(makeHandBox());                    // plats för hand 2
-        const moved = cardsOf(0).lastElementChild;             // andra kortet i hand 1
-        moved.classList.remove('deal');                        // ingen ny animation när det flyttas
-        cardsOf(1).appendChild(moved);                         // flytta det
-    }
-
-    while (handsEl.children.length < data.hands.length) {      // ny hand (eller sidan laddades om)
-        handsEl.appendChild(makeHandBox());
-    }
-
-    if (newHand) {                                             // dela ut i samma ordning som servern:
-        addCard(cardsOf(0), data.hands[0].cards[0]);           // spelare,
-        addCard(dealerCards, data.dealer[0]);                  // dealer,
-        addCard(cardsOf(0), data.hands[0].cards[1]);           // spelare,
-        addCard(dealerCards, data.done ? data.dealer[1] : null);   // dealer (dolt om handen pågår)
+    if (newRound) {                                            // dela ut i samma ordning som servern:
+        for (let s = 0; s < data.spots; s++) addCard(cardsOf(s, 0), spotHands(data, s)[0].cards[0]);   // ett kort per plats,
+        addCard(dealerCards, data.dealer[0]);                  // dealern,
+        for (let s = 0; s < data.spots; s++) addCard(cardsOf(s, 0), spotHands(data, s)[0].cards[1]);   // ett till per plats,
+        addCard(dealerCards, data.done ? data.dealer[1] : null);   // dealerns dolda kort
     }
 
     // Nya kort i varje hand: allt som servern har men som inte syns än
-    data.hands.forEach((h, i) => {
-        for (let j = cardsOf(i).children.length; j < h.cards.length; j++) {
-            addCard(cardsOf(i), h.cards[j]);
-        }
-    });
+    for (let s = 0; s < data.spots; s++) {
+        spotHands(data, s).forEach((h, k) => {
+            for (let j = cardsOf(s, k).children.length; j < h.cards.length; j++) {
+                addCard(cardsOf(s, k), h.cards[j]);
+            }
+        });
+    }
 
-    // Spelet är slut: byt baksidan mot det riktiga kortet, med vänd-animation
+    // Rundan är slut: byt baksidan mot det riktiga kortet, med vänd-animation
     const back = dealerCards.querySelector('.back');           // finns det ett dolt kort?
     if (data.done && back) {
         back.replaceWith(makeCard(data.dealer[1], 'flip'));
@@ -342,20 +410,24 @@ function showTable(data, newHand) {
     return step * CARD_DELAY + ANIM_TIME;                      // sista kortets väntetid + dess animation
 }
 
-// Visar summor och insatser. Efter split tonas handen som inte spelas ner.
+// Visar summor och insatser, och markerar handen som spelas
 function showHands(data) {
     dealerTotal.textContent = data.dealerTotal;                // dealerns synliga summa
     dealerTotal.className = 'bj-total show';
 
-    data.hands.forEach((h, i) => {
-        const box = handsEl.children[i];                       // handens plats på bordet
-        const total = box.querySelector('.bj-total');
-        total.textContent = h.total;                           // summan
-        total.className = 'bj-total show';                     // neutral färg
-        box.querySelector('.bj-handbet').textContent = 'Insats ' + h.bet;   // 200 om man dubblat
-        const waiting = !data.done && data.hands.length > 1 && i !== data.active;   // två händer och inte denna
-        box.classList.toggle('dim', waiting);                  // tona ner handen som väntar
-    });
+    const act = data.hands[data.active];                       // handen som spelas nu
+
+    for (let s = 0; s < data.spots; s++) {
+        spotHands(data, s).forEach((h, k) => {
+            const box = handBox(s, k);
+            const total = box.querySelector('.bj-total');
+            total.textContent = h.total;                       // summan
+            total.className = 'bj-total show';                 // neutral färg
+            box.querySelector('.bj-handbet').textContent = 'Insats ' + h.bet;   // 200 om man dubblat
+            box.classList.toggle('dim', !data.done && data.hands.length > 1 && h !== act);   // tona ner de som väntar
+        });
+        spotBox(s).classList.toggle('turn', !data.done && act.spot === s);   // guldigt namn = handen spelas
+    }
 }
 
 // Text för en hands resultat
@@ -367,34 +439,69 @@ function handText(h, data) {
     return 'Förlust';
 }
 
-// Visar vinst/förlust när spelet är slut
-function showResult(data) {
-    const color = n => n > 0 ? 'win' : n < 0 ? 'lose' : 'push';   // grön, röd eller grå
-
-    data.hands.forEach((h, i) => {                             // färga varje hands summa
-        handsEl.children[i].querySelector('.bj-total').classList.add(color(h.net));
-    });
-
-    result.textContent = data.net === 0 ? 'Lika' : fmtNet(data.net);   // totalen mitt på bordet
-    result.className = 'bj-result show ' + color(data.net);    // "poppar" upp
-
-    const many = data.hands.length > 1;                        // splittade vi?
-    message.textContent = data.hands.map((h, i) =>             // t.ex. "Hand 1: Vinst +100 · Hand 2: Tjock −100"
-        (many ? 'Hand ' + (i + 1) + ': ' : '') + handText(h, data) + ' ' + fmtNet(h.net)
-    ).join(' · ');
-    message.className = 'message ' + (data.net === 0 ? '' : color(data.net));
-
-    hands++;                                                   // en omgång till
-    if (data.hands[0].result === 'blackjack') blackjacks++;    // räkna blackjacks
-    const pct = (100 * blackjacks / hands).toFixed(1).replace('.', ',');   // andel i procent, svenskt komma
-    stats.textContent = 'Händer: ' + hands + ' | Blackjack: ' + blackjacks + ' (' + pct + ' %, teori 4,83 %)';
+// Vilken hand som spelas, t.ex. "Hand 2: vad gör du?" eller "Hand 1 (split 2/2): vad gör du?"
+function showTurn(data) {
+    const act = data.hands[data.active];                       // handen som spelas nu
+    const own = spotHands(data, act.spot);                     // platsens händer
+    const name = data.spots > 1 ? 'Hand ' + (act.spot + 1) : 'Du';
+    const part = own.length > 1 ? ' (split ' + (own.indexOf(act) + 1) + '/2)' : '';   // bara efter split
+    message.textContent = name + part + ': vad gör du?';
+    message.className = 'message';
 }
 
-// Körs när man trycker på en knapp
-async function play(body) {
-    const newHand = body.action === 'deal';                    // är det en ny hand?
+// Visar vinst/förlust när rundan är slut
+function showResult(data) {
+    const nets = [];                                           // varje plats resultat
+    for (let s = 0; s < data.spots; s++) {
+        nets.push(spotHands(data, s).reduce((sum, h) => sum + h.net, 0));
+    }
+    const total = nets.reduce((sum, n) => sum + n, 0);         // hela rundans resultat
 
-    if (newHand && !(body.bet >= 1)) {                         // tom eller för liten insats
+    for (let s = 0; s < data.spots; s++) {
+        spotHands(data, s).forEach((h, k) => {                 // färga varje hands summa
+            handBox(s, k).querySelector('.bj-total').classList.add(colorOf(h.net));
+        });
+        const label = spotBox(s).querySelector('.bj-spot-name');   // "Hand 1" under korten
+        label.textContent = 'Hand ' + (s + 1) + ' ' + fmtNet(nets[s]);   // blir "Hand 1 +100"
+        label.classList.add(colorOf(nets[s]));
+    }
+
+    result.textContent = total === 0 ? 'Lika' : fmtNet(total);   // totalen mitt på bordet
+    result.className = 'bj-result show ' + colorOf(total);     // "poppar" upp
+
+    if (data.hands.length === 1) {                             // en hand: förklarande text
+        const h = data.hands[0];
+        message.textContent = handText(h, data) + ' ' + fmtNet(h.net);
+    } else {                                                   // flera: t.ex. "Hand 1: Vinst +100 · Hand 2: Lika ±0 / Tjock −100"
+        const parts = [];
+        for (let s = 0; s < data.spots; s++) {
+            const texts = spotHands(data, s).map(h => handText(h, data) + ' ' + fmtNet(h.net));   // 1 eller 2 (split)
+            parts.push('Hand ' + (s + 1) + ': ' + texts.join(' / '));
+        }
+        message.textContent = parts.join(' · ');
+    }
+    message.className = 'message ' + (total === 0 ? '' : colorOf(total));
+
+    hands += data.spots;                                       // utdelade händer
+    blackjacks += data.hands.filter(h => h.result === 'blackjack').length;   // räkna blackjacks
+    const pct = (100 * blackjacks / hands).toFixed(1).replace('.', ',');     // andel i procent, svenskt komma
+    stats.textContent = 'Händer: ' + hands + ' | Blackjack: ' + blackjacks + ' (' + pct + ' %, teori 4,83 %)';
+
+    for (let s = 0; s < data.spots; s++) {                     // live stats: en omgång per plats,
+        const bet = spotHands(data, s).reduce((sum, h) => sum + h.bet, 0);   // samma som i databasen
+        live.add(bet, nets[s]);
+    }
+    showBalance(data.balance);                                 // nytt saldo i menyn (js/app.js)
+}
+
+
+// ---- Spelet ----
+
+// Körs när man trycker på Spela, Hit, Stand, Double eller Split
+async function play(body) {
+    const newRound = body.action === 'deal';                   // är det en ny runda?
+
+    if (newRound && !(body.bet >= 1)) {                        // tom eller för liten insats
         showError('Ogiltig insats.');
         return;
     }
@@ -412,53 +519,51 @@ async function play(body) {
         return;
     }
 
-    if (newHand) {                                             // ny hand: göm förra handens resultat
+    if (newRound) {                                            // ny runda: göm förra rundans resultat
         dealerTotal.className = 'bj-total';
         result.className = 'bj-result';
     }
 
-    const wait = showTable(data, newHand);                     // starta animationerna
+    const wait = showTable(data, newRound);                    // starta animationerna
 
     setTimeout(() => {                                         // vänta tills korten ligger på bordet
-        showHands(data);                                       // visa summor och insatser
-        inHand = !data.done;                                   // pågår spelet fortfarande?
+        showHands(data);                                       // summor och insatser
+        inHand = !data.done;                                   // pågår rundan fortfarande?
         canDouble = data.canDouble;                            // vad får man göra nu?
         canSplit = data.canSplit;
 
-        if (data.done) {                                       // spelet är slut:
+        if (data.done) {
             showResult(data);                                  // vinst eller förlust
-            showBalance(data.balance);                         // nytt saldo i menyn (js/app.js)
-            const totalBet = data.hands.reduce((sum, h) => sum + h.bet, 0);   // allt som låg på bordet
-            live.add(totalBet, data.net);                      // uppdatera live stats
-        } else if (data.hands.length > 1) {
-            message.textContent = 'Hand ' + (data.active + 1) + ': vad gör du?';   // efter split
         } else {
-            message.textContent = 'Vad gör du?';               // spelaren ska välja
+            showTurn(data);                                    // vilken hand spelas?
         }
 
         updateButtons();                                       // rätt knappar igen
     }, wait);
 }
 
-// Om sidan laddas om mitt i en hand: hämta den från servern och fortsätt
+// Om sidan laddas om mitt i en runda: hämta den från servern och fortsätt
 async function resume() {
     try {
-        const data = await send({ action: 'state' });          // finns det en pågående hand?
+        const data = await send({ action: 'state' });          // finns det en pågående runda?
         if (!data.hands) return;                               // nej: gör inget
 
         betInput.value = data.bet;                             // visa insatsen
+        spots = data.spots;                                    // och antal händer
+        spotsText.textContent = spots;
         showTable(data, true);                                 // rita korten
-        showHands(data);                                       // visa summorna
-        message.textContent = 'Du har en pågående hand. Vad gör du?';
-        inHand = true;                                         // handen pågår
+        showHands(data);                                       // summorna
+        showTurn(data);                                        // vilken hand spelas
+        inHand = true;                                         // rundan pågår
         canDouble = data.canDouble;
         canSplit = data.canSplit;
-        updateButtons();                                       // slå på rätt knappar
+        setSpots(spots);                                       // totalen och knapparna
     } catch (e) {
         // servern svarar inte: felet syns när man trycker på en knapp
     }
 }
 
+setSpots(1);                                                   // börja med 1 hand
 resume();                                                      // körs en gång när sidan öppnas
 </script>
 
